@@ -83,18 +83,33 @@ def assess(point, domains, evaluate):
                 failed=failed, unknown=unknown, metrics=metrics, checks=checks)
 
 
-def search(domains, evaluate, key, *, keep=3, limit=50000):
-    """Stream a bounded Cartesian product. key(row) returns a tuple to minimize."""
+def search(domains, evaluate, key, *, seeds=(), keep=3, limit=50000):
+    """Review the known designs first, then at most limit additional combinations."""
     domains = _check_domains(domains)
-    if keep < 1 or limit < 1:
-        raise ValueError("positive keep and limit required")
+    if keep < 1 or limit < 0:
+        raise ValueError("positive keep and nonnegative limit required")
     size = prod(map(len, domains.values()))
     counts, failures, unknowns = Counter(), Counter(), Counter()
     examples, winners = {}, []
     best, ties, visited = None, 0, 0
-    for values in product(*domains.values()):
-        if visited >= limit:
-            break
+    known = set()
+    def points():
+        for p in seeds:
+            if set(p)-domains.keys():
+                raise ValueError("map fixed fields before seeding")
+            if any(p.get(k) not in vs or isinstance(p[k],bool)!=isinstance(vs[0],bool)
+                   for k,vs in domains.items()):
+                continue
+            values = tuple(p[k] for k in domains)
+            if values not in known:
+                known.add(values)
+                yield values
+        for values in product(*domains.values()):
+            if visited-len(known) >= limit:
+                return
+            if values not in known:
+                yield values
+    for values in points():
         row = assess(dict(zip(domains, values)), domains, evaluate)
         visited += 1
         counts[row["status"]] += 1
@@ -117,7 +132,7 @@ def search(domains, evaluate, key, *, keep=3, limit=50000):
             winners.sort(key=lambda r: r["objective"])
             del winners[keep:]
     complete = visited == size and counts["unknown"] == 0
-    return dict(total=size, visited=visited, exhaustive=visited == size, resolved=complete,
+    return dict(total=size, visited=visited, seeded=len(known), exhaustive=visited == size, resolved=complete,
                 counts={s: counts[s] for s in ("pass", "fail", "unknown")},
                 failed_checks=dict(failures), unknown_checks=dict(unknowns), witnesses=examples,
                 best_ties_seen=ties, top=winners,

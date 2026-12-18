@@ -1,24 +1,25 @@
-# 实验方案生成与优化 · revise-experiment 2.0
+# 实验方案生成与优化 · 3.0
 
-Agentic Science Playground 作品 `challenge-cf1995b5`。本仓库只包含这一份作品，直接从根目录加载 [SKILL.md](SKILL.md)。[SUBMISSION.md](SUBMISSION.md) 包含使用步骤、最小示例、版本对照、适用范围与局限。
+Agentic Science Playground · `challenge-cf1995b5` · **revise-experiment**
 
-## 研究问题
+[加载 SKILL.md](SKILL.md)　·　[使用和复核说明](SUBMISSION.md)　·　[科研设计检查表](references/review.md)　·　[计算接口](references/compute.md)
 
-三份候选实验受到预算、设备窗口和独立样本数的共同限制。资源变化后，哪些比较仍可判读？本 Skill 审计每一版原始条件，枚举允许的替代方案，给出费用和排程依据，并核验关键对照、独立留出及可追溯来源。
+给定一个研究问题、候选设计和可用资源，判断每版方案能回答什么，按原始证据核对实验参数、预算和预约，并解释修订对科学结论的影响。
 
-## 本地验证
+## 在本地运行
 
-Python 3.9 或更新版本，仅需标准库。在仓库根目录运行以下两条命令。
+在仓库根目录使用 Python 3.9 或更新版本，仅需标准库。
 
 ```sh
+python3 -B scripts/demo.py
 python3 -B scripts/selftest.py
-python3 -B scripts/demo.py examples/optics.json
 ```
 
-[示例输入](examples/optics.json) 使用合成条件。正式案例以运行时提供的原件为准。
+[示例输入](examples/optics.json) 是合成教学条件。真实任务应由 Agent 加载 Skill，读取实际案例及附件。
 
-- [科学设计与独立复核清单](references/review.md)
-- [统一求解、敏感性分析与脚本接口](references/compute.md)
-- [多情景求解器](scripts/engine.py) 与 [审查器](scripts/audit.py)
+- [离散搜索与排程](scripts/plan.py) 优先保留已核验的可行候选。
+- [成品复核](scripts/audit.py) 读回最终文件，按原材料逐条重算。
+- [来源定位](scripts/evidence.py) 核对输入版本、原文行号和数值。
+- [交付字段检查](scripts/contract.py) 对照原始输出约定。
 
-本工具用于研究规划。实施前仍需确认设备、材料、校准与安全审批。
+本仓库仅包含本题作品与说明。规划结果仍须经现场确认。

@@ -6,9 +6,10 @@ import unittest
 
 from plan import assess, search, book, verify, purchase, estimable, ceildiv
 from contract import validate, load
-from demo import run
-from demo import adapter
-from engine import solve
+from demo import run, inspect_saved, EXAMPLE
+from audit import recheck
+import json, tempfile
+from itertools import permutations
 from audit import reconcile, batches, science, coverage, located
 from copy import deepcopy
 from evidence import check
@@ -102,28 +103,6 @@ class Check(unittest.TestCase):
         for fields in (["amount"], {"fields": [{"name": "amount"}]}, {"amount": "cost"}):
             self.assertTrue(validate(dict(c, output_contract=fields), {"case_id": "k"})[0])
 
-    def test_replan(self):
-        c = load(Path(__file__).resolve().parents[1] / "examples" / "optics.json")
-        result = run(c)["scenarios"]
-        base, new = result["initial"], result["revised"]
-        self.assertEqual([v["status"] for v in base["versions"].values()], ["fail", "fail", "pass"])
-        self.assertTrue(all(v["status"] == "fail" for v in new["versions"].values()))
-        for data, n, count, cost, end in [(base, 4, 2, 107, 32), (new, 3, 1, 82, 28)]:
-            s = data
-            self.assertTrue(s["complete"])
-            self.assertEqual((s["visited"], s["counts"]["pass"]), (6, count))
-            chosen = s["top"][0]
-            self.assertEqual(chosen["point"], {"n": n, "reads": 1})
-            self.assertEqual(chosen["metrics"]["cost"], cost)
-            self.assertEqual(chosen["metrics"]["booking"]["finish"], end)
-        c["scenarios"]["revised"]["cap"] = 81
-        self.assertEqual(run(c)["scenarios"]["revised"]["status"], "infeasible")
-
-
-class Revision(unittest.TestCase):
-    def setUp(self):
-        self.c = load(Path(__file__).resolve().parents[1]/"examples"/"optics.json")
-
     def test_release_and_bound(self):
         j = {"a":dict(d=2,uses=["M"]), "b":dict(d=1,uses=["M"]),
              "c":dict(d=5,uses=["S"],after=["b"])}
@@ -158,50 +137,6 @@ class Revision(unittest.TestCase):
         inputs["T"]["quote"]="not present"
         self.assertEqual(len(check(folder,inputs)["errors"]),2)
 
-    def test_combined_failures(self):
-        self.c["versions"]["bad"]=dict(n=5,reads=1)
-        r = run(self.c)["scenarios"]["revised"]["versions"]["bad"]
-        self.assertEqual(set(r["failed"]), {"budget","calendar","domain:n"})
-        self.assertEqual(r["metrics"]["margin"]["budget"],-44)
-
-    def test_bounds(self):
-        model = run(self.c)
-        self.assertEqual(model["common_points_seen"],1)
-        self.assertEqual(model["best_fixed_seen"]["point"],dict(n=3,reads=1))
-        self.assertEqual(len(model["scenarios"]["initial"]["nondominated"]),2)
-        alt = run(self.c, only_candidates=True)
-        self.assertEqual(alt["scenarios"]["revised"]["status"],"infeasible")
-        self.assertIsNone(alt["best_fixed_seen"])
-        for value in (81,82,83):
-            self.c["scenarios"]["revised"]["cap"]=value
-            s=run(self.c)["scenarios"]["revised"]
-            self.assertEqual(s["least_cost_seen"]["cost"],82)
-            self.assertEqual(bool(s["top"]),value>=82)
-            if value==81:
-                self.assertEqual(s["one_limit_repairs_seen"]["budget"]["gap"],1)
-        self.c["scenarios"]["revised"]["meter"]=[[5,24]]
-        self.assertEqual(run(self.c)["scenarios"]["revised"]["status"],"infeasible")
-
-    def test_missing(self):
-        for k in ("meter","cap"):
-            c=deepcopy(self.c)
-            c["scenarios"]["revised"][k]=None
-            self.assertEqual(run(c)["scenarios"]["revised"]["status"],"undetermined")
-        self.assertFalse(run(self.c,limit=1)["fully_ranked"])
-        self.c["scenarios"]["initial"]["meter"]=[]
-        self.assertEqual(run(self.c)["scenarios"]["initial"]["status"],"infeasible")
-
-    def test_independent_reconciliation(self):
-        r=run(self.c)["scenarios"]["initial"]["top"][0]
-        model=adapter(self.c)(r["point"],self.c["scenarios"]["initial"])
-        self.assertFalse(reconcile(r,model))
-        for field in ("buys","left","price","amount"):
-            bad=deepcopy(r)
-            bad["metrics"]["ledger"]["panel"][field]+=1
-            self.assertTrue(reconcile(bad,model))
-        r["metrics"]["booking"]["slots"]["read"][0]=4
-        self.assertTrue(reconcile(r,model))
-
     def test_experimental_units(self):
         args=dict(groups={"a":[1,2],"b":[1,2]},comparisons={"delta":("a","b",True,2)},
                   controls={"c":("drift","in tolerance","block")},requirements={"delta":["c"]},
@@ -214,34 +149,67 @@ class Revision(unittest.TestCase):
         for items,ok in ((rows,True),(rows[:1],False),(rows+[(2,"x",1)],False)):
             self.assertEqual(not batches(items,{"x":2},capacity=3,per_batch={"blank":1}),ok)
 
-    def test_scenario_oracle(self):
-        rng=Random(812)
-        for _ in range(80):
-            # Two different cost and benefit surfaces on a small independent grid.
-            scenarios={str(k):(rng.randrange(3,28),rng.randrange(1,6)) for k in range(2)}
-            def make(p,s):
-                x,y=p["x"],p["y"]
-                return dict(metrics=dict(cost=s[1]*x+y*y,benefit=x*y),cap=s[0],
-                            sources={"cap":"local#1"},rules={"bound":(x+y,"<=",7,"unit","local#2")})
-            result=solve({"x":[1,2,3,4],"y":[1,2,3,4]}, {},scenarios,make,["-benefit","+cost"])
-            feasible=[]
-            for k,(cap,rate) in scenarios.items():
-                valid={(i,j):(-i*j,rate*i+j*j) for i,j in product(range(1,5),repeat=2)
-                       if rate*i+j*j<=cap and i+j<=7}
-                feasible.append(valid)
-                rep=result["scenarios"][k]
-                self.assertEqual(rep["counts"]["pass"],len(valid))
-                frontier={v for v in valid.values() if not any(
-                    a<=v[0] and b<=v[1] and (a,b)!=v for a,b in valid.values())}
-                self.assertEqual(frontier,{tuple(r["objective"]) for r in rep["nondominated"]})
-                if valid:
-                    self.assertEqual(rep["top"][0]["objective"],list(min(valid.values())))
-            shared=set(feasible[0])&set(feasible[1])
-            self.assertEqual(len(shared),result["common_points_seen"])
-            if shared:
-                self.assertEqual(result["best_fixed_seen"]["worst"],
-                                 list(min(max(f[p] for f in feasible) for p in shared)))
+    def test_candidate_survival(self):
+        c=load(EXAMPLE)
+        for ns,rs in product(permutations(c["domains"]["n"]),permutations(c["domains"]["reads"])):
+            c["domains"]=dict(n=ns,reads=rs)
+            for budget in range(7):
+                s=run(c,limit=budget)["scenarios"]["initial"]
+                self.assertEqual(s["point"],dict(n=4,reads=1))
+                self.assertEqual(s["visited"],min(6,3+budget))
+                self.assertEqual(s["resolved"],budget>=3)
+
+    def test_infeasible_and_missing(self):
+        c=load(EXAMPLE)
+        c["versions"]["invalid"]=dict(n=5,reads=1)
+        s=run(c)["scenarios"]["revised"]
+        self.assertEqual(set(s["versions"]["invalid"]["failed"]),{"domain:n","budget","calendar"})
+        self.assertEqual(s["versions"]["invalid"]["metrics"]["cost"]-88,44)
+        for money,state in [(81,"infeasible"),(82,"feasible"),(None,"undetermined")]:
+            c["scenarios"]["revised"]["cap"]=money
+            self.assertEqual(run(c)["scenarios"]["revised"]["status"],state)
+        c["scenarios"]["revised"].update(cap=88,meter=[[5,24]])
+        self.assertEqual(run(c)["scenarios"]["revised"]["status"],"infeasible")
+
+    def test_recheck_saved(self):
+        c=load(EXAMPLE)
+        r=run(c)
+        required={k+"."+v for k in c["scenarios"] for v in
+                 ("versions","controls","units","n.A","n.B","cost","packs","budget","schedule")}
+        with tempfile.TemporaryDirectory() as tmp:
+            source,target=Path(tmp)/"case.json",Path(tmp)/"result.json"
+            def review(inputs,outputs,checks=required):
+                source.write_text(json.dumps(inputs),encoding="utf8")
+                target.write_text(json.dumps(outputs),encoding="utf8")
+                before=target.read_bytes()
+                a=recheck(source,target,inspect_saved,checks)
+                self.assertEqual(target.read_bytes(),before)
+                return a["verified"]
+            self.assertTrue(review(c,r))
+            self.assertFalse(review(c,r,required|{"missing"}))
+            self.assertFalse(review(dict(c,min_per_group=5),r))
+            for bad in ("controls","cost","packs","slot","n","version","replicate"):
+                d=deepcopy(r)
+                s=d["scenarios"]["revised"]
+                if bad=="controls": s["order"].pop()
+                if bad=="cost": s["cost"]=1000
+                if bad=="packs": s["packs"]+=1
+                if bad=="slot": s["slots"]["measure"][0]-=1
+                if bad=="n": s["point"]["n"]=2
+                if bad=="version": del s["versions"]["v1"]
+                if bad=="replicate": s["order"][2]=s["order"][1]
+                self.assertFalse(review(c,d),bad)
+
+    def test_flags_do_not_prove_validity(self):
+        row=dict(point={"n":4},metrics=dict(margin={"minimum":1}),checks={"minimum":True},status="pass")
+        model=dict(point={"n":4},rules={"minimum":[4,">=",3]},domains={"n":[3,4]})
+        self.assertFalse(reconcile(row,model))
+        self.assertTrue(reconcile(row,dict(model,rules={"minimum":[4,">=",5]})))
+        self.assertTrue(reconcile(row,dict(model,rules={"minimum":[4,">=",4]})))
+        self.assertTrue(reconcile(dict(row,point={"n":2}),model))
+        self.assertTrue(reconcile(dict(row,checks={"budget":True}),model))
 
 
-if __name__ == "__main__":
+if __name__=="__main__":
     unittest.main(verbosity=2)
+
