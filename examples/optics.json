@@ -1,0 +1,22 @@
+{
+  "case_id": "illustrative-optics",
+  "source": "Synthetic teaching contract only. No measured response, authority or vendor.",
+  "question": "Compare mean reflectance of surface A and B at a fixed setting, using independent panels.",
+  "domains": {"n": [2, 3, 4], "reads": [1, 2]},
+  "min_per_group": 3,
+  "groups": ["A", "B"],
+  "controls": ["dark reference at start", "certified reference at end"],
+  "per_pack": 3, "pack_cost": 17, "setup_cost": 8, "cost_per_meter_min": 2,
+  "prep_min": 5, "setup_min": 4, "min_per_read": 2, "close_min": 3,
+  "shift_min": 35,
+  "priority": "maximize independent n per arm, then reads, then minimize cost",
+  "versions": {
+    "v1": {"n": 2, "reads": 2},
+    "v2": {"n": 3, "reads": 2},
+    "v3": {"n": 4, "reads": 1}
+  },
+  "scenarios": {
+    "initial": {"cap": 110, "meter": [[5, 32]]},
+    "revised": {"cap": 88, "meter": [[5, 25]]}
+  }
+}
